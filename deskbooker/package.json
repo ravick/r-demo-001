@@ -1,0 +1,11 @@
+{
+  "name": "deskbooker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Hot-desk booking for a small office team",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": { "node": ">=18" }
+}
