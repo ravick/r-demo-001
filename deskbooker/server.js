@@ -3,6 +3,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { identifyResponse } = require('./blacktops-identity');
 const { createStore, BookingError, ROLES, isRealDay, addDays } = require('./store');
 
 const PORT = Number(process.env.PORT) || 3001;
@@ -66,19 +67,22 @@ function layout(ctx, title, body, { flash } = {}) {
       <a href="/">${icon('calendar')} Desks</a>
       ${u.role === 'admin' ? `<a href="/admin">${icon('desk')} Manage desks</a><a href="/admin/invites">${icon('mail')} Invite people</a>` : ''}
     </nav>
-    <form method="post" action="/logout" class="inline">${csrf(ctx)}<button class="btn quiet" type="submit">Sign out (${esc(u.name)})</button></form>` : '';
+    <form method="post" action="/logout" class="inline">${csrf(ctx)}<button class="btn quiet" type="submit">Sign out<span class="who"> (${esc(u.name)})</span></button></form>` : '';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · Desk Booker</title><link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/app.css"></head>
-<body><header class="top"><a class="brand" href="/">${icon('desk')} Desk Booker</a>${nav}</header>
+<body${u ? ' data-signed-in' : ''}><header class="top"><a class="brand" href="/">${icon('desk')} Desk Booker</a>${nav}</header>
 <main>${flash ? `<p class="flash ${flash.kind}" role="${flash.kind === 'error' ? 'alert' : 'status'}">${esc(flash.text)}</p>` : ''}${body}</main>
-<footer>Book one desk per day, up to 2 weeks ahead.</footer></body></html>`;
+<footer>Book one desk per day, up to 2 weeks ahead.</footer>
+<script src="/blacktops.js"></script>
+<script src="https://api.blacktops.ai/widget/blacktop.js" data-project-id="h2a-walk-2-safe-to-delete-done-by-claude-code" data-environment="production" async></script></body></html>`;
 }
+const DESK_ILL = '<svg viewBox="0 0 120 80" aria-hidden="true" class="ill"><rect width="120" height="80" class="ill-bg"/><rect x="20" y="40" width="80" height="8" rx="3" class="ill-a"/><rect x="26" y="48" width="6" height="22" class="ill-a"/><rect x="88" y="48" width="6" height="22" class="ill-a"/><rect x="45" y="22" width="30" height="18" rx="3" class="ill-b"/></svg>';
 const csrf = (ctx) => `<input type="hidden" name="csrf" value="${esc(ctx.csrf)}">`;
 const field = (label, name, type = 'text', extra = '') =>
   `<label>${label}<input name="${name}" type="${type}" required ${extra}></label>`;
 
 // ---------- request handling ----------
-const STATIC = { '/tokens.css': 'text/css', '/app.css': 'text/css' };
+const STATIC = { '/tokens.css': 'text/css', '/app.css': 'text/css', '/blacktops.js': 'application/javascript' };
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
@@ -89,13 +93,21 @@ async function handle(req, res) {
     return res.end(fs.readFileSync(path.join(__dirname, 'public', p)));
   }
 
+  if (p === '/api/blacktops/identify' && req.method === 'GET') {
+    const who = store.userForSession(parseCookies(req).sid);
+    const r = identifyResponse(who, process.env.BLACKTOPS_WIDGET_SECRET);
+    if (r.status === 204) { res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify(r.body));
+  }
+
   const cookies = parseCookies(req);
   const ctx = { user: store.userForSession(cookies.sid), csrf: cookies.csrf || crypto.randomBytes(18).toString('base64url'), headers: [] };
   if (!cookies.csrf) ctx.headers.push(cookie(req, 'csrf', ctx.csrf, 86400 * 30));
 
   const send = (status, html, extra = []) => {
     res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'", 'Set-Cookie': [...ctx.headers, ...extra] });
+      'Content-Security-Policy': "default-src 'self'; script-src 'self' https://api.blacktops.ai; connect-src 'self' https://api.blacktops.ai; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-ancestors 'none'", 'Set-Cookie': [...ctx.headers, ...extra] });
     res.end(html);
   };
   const redirect = (to, extra = []) => {
@@ -201,15 +213,16 @@ async function handle(req, res) {
       } else return '';
       return `<li class="desk"><span class="mark" aria-hidden="true">${icon('desk')}</span><span class="name">${esc(d.name)}</span>${state}<span class="act">${action}</span></li>`;
     }).filter(Boolean).join('');
-    const prev = addDays(date, -1) >= today ? addDays(date, -1) : null, next = addDays(date, 1) <= max ? addDays(date, 1) : null;
+    const prev = addDays(date, -1) >= today ? addDays(date, -1) : null, next = addDays(date, 1) <= max && addDays(date, 1) >= today ? addDays(date, 1) : null;
     const f = flash();
     return page(200, 'Desks', `<div class="layout"><section class="card">
       <div class="datebar"><h1>Desks on ${esc(dayLabel(date))}</h1>
+      <p class="today muted">Today is <time datetime="${today}">${esc(dayLabel(today))}</time></p>
       <form method="get" action="/" class="dateform"><label>Date<input type="date" name="date" value="${date}" min="${today}" max="${max}"></label><button class="btn secondary" type="submit">Show</button></form>
-      <p class="muted">${prev ? `<a href="/?date=${prev}">← Previous day</a>` : ''} ${next ? `<a href="/?date=${next}">Next day →</a>` : ''}</p></div>
+      <p class="daynav">${prev ? `<a href="/?date=${prev}">← Previous day</a>` : ''}${next ? `<a href="/?date=${next}">Next day →</a>` : ''}</p></div>
       ${!inWindow ? `<p class="flash error" role="alert">You can only book from ${today} to ${max}.</p>` : ''}
       ${myToday ? `<p class="flash ok">You have a desk on this day. Cancel it first to pick another.</p>` : ''}
-      ${rows ? `<ul class="desks">${rows}</ul>` : `<div class="empty"><svg viewBox="0 0 120 80" aria-hidden="true" class="ill"><rect width="120" height="80" class="ill-bg"/><rect x="20" y="40" width="80" height="8" rx="3" class="ill-a"/><rect x="26" y="48" width="6" height="22" class="ill-a"/><rect x="88" y="48" width="6" height="22" class="ill-a"/><rect x="45" y="22" width="30" height="18" rx="3" class="ill-b"/></svg><h2>No desks yet</h2><p>${ctx.user.role === 'admin' ? 'Add your first desk to start taking bookings. <a href="/admin">Manage desks</a>' : 'An admin has not added any desks yet.'}</p></div>`}
+      ${rows ? `<ul class="desks">${rows}</ul>` : `<div class="empty">${DESK_ILL}<h2>No desks yet</h2><p>${ctx.user.role === 'admin' ? 'Add your first desk to start taking bookings. <a href="/admin">Manage desks</a>' : 'An admin has not added any desks yet.'}</p></div>`}
       </section>
       <aside class="card"><h2>${icon('calendar')} My bookings</h2>${mine.length ? `<ul class="plain">${mine.map((b) => `<li><a href="/?date=${b.date}">${esc(dayLabel(b.date))}</a> · ${esc(b.desk)}</li>`).join('')}</ul>` : '<p class="muted">You have no upcoming bookings.</p>'}</aside></div>`, f);
   }
@@ -244,7 +257,7 @@ async function handle(req, res) {
     }).join('');
     return page(200, 'Manage desks', `${n ? `<p class="flash ok" role="status">Setup was reopened by your workspace on ${esc(n.date)}: ${esc(n.text)}.</p>` : ''}
       <div class="layout"><section class="card"><h1>Manage desks</h1>
-      ${list ? `<ul class="desks">${list}</ul>` : `<div class="empty"><h2>No desks yet</h2><p>Add a desk below. People can book it right away.</p></div>`}</section>
+      ${list ? `<ul class="desks">${list}</ul>` : `<div class="empty">${DESK_ILL}<h2>No desks yet</h2><p>Add a desk below. People can book it right away.</p></div>`}</section>
       <aside class="card"><h2>Add a desk</h2><form method="post" action="/admin">${csrf(ctx)}${field('Desk name', 'name', 'text', 'maxlength="40"')}
       <button class="btn primary" type="submit">${icon('plus')} Add desk</button></form>
       <p><a href="/admin/invites">${icon('mail')} Invite people</a></p></aside></div>`);

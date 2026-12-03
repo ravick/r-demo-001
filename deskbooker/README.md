@@ -22,5 +22,13 @@ Run `/setup` with a setup code whose hash you set yourself, for example
 `APP_SETUP_CODE_HASH=$(node -e "console.log('sha256:'+require('crypto').createHash('sha256').update('example-setup-code-138r').digest('base64url'))") npm start`,
 then use the code `example-setup-code-138r`, the email `admin@example.test` and a password you choose.
 
-## Not included
-The Blacktops feedback widget: `.blacktops/run/widget.md` was not available in this run, so it is not added yet.
+## Feedback
+Every page includes the Blacktops feedback widget; `GET /api/blacktops/identify` tells it who is signed in
+(set `BLACKTOPS_WIDGET_SECRET` for verified identity). There is no feedback form of its own.
+
+## Screenshots
+`docs/screenshots/` shows the date view and the admin page at 390 px and 1280 px, signed in as an admin:
+- `date-view-empty-*` and `admin-empty-*`: the empty state before any desk exists.
+- `date-view-error-*`: the error for a date outside the booking window (`/?date=2020-01-01`).
+- `admin-error-*`: the error for adding a desk whose name already exists.
+- `date-view-*`: the date view with one free desk.
