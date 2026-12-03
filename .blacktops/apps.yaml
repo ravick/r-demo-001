@@ -11,3 +11,16 @@ apps:
         sizeGb: 1
     hosting:
       healthPath: /health
+  - name: deskbooker
+    command: npm start
+    workingDirectory: deskbooker
+    port: 3001
+    resources:
+      - name: BLACKTOPS_APP_DATA_DIR
+        kind: app-data
+        sizeGb: 1
+    env:
+      APP_SETUP_CODE_HASH: "sha256:UEQRb7fJp6sXJ3kIEzTDFfOeRK3mtylx6DdLcG0kgDc"
+    hosting:
+      healthPath: /health
+      signIn: setup-code-v1
